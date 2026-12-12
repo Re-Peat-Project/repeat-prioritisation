@@ -58,6 +58,33 @@ def _years_mean(fn, years):
             return np.nanmean(np.stack(vals), axis=0)
 
 
+def canal_slope_along(z, transform, geoms, stretch_m: float = 1000.0, min_stretches: int = 10) -> float:
+    """Canal slope for the IPG block spacing: median |elevation drop| / stretch_m over consecutive stretches along the
+    canal lines (3x3-pixel mean at each end). On flat peat the pixel gradient of a 30 m DTM is mostly noise; the drop
+    over 1 km is not. Returns NaN when fewer than ``min_stretches`` stretches fit (the caller falls back to pixels)."""
+    inv = ~transform
+    ny, nx = z.shape
+
+    def zmean(x, y):
+        c, r = inv * (x, y)
+        r, c = int(r), int(c)
+        if not (0 <= r < ny and 0 <= c < nx):
+            return np.nan
+        w = z[max(r - 1, 0):r + 2, max(c - 1, 0):c + 2]
+        return float(np.nanmean(w)) if np.isfinite(w).any() else np.nan
+
+    drops = []
+    for g in geoms.explode(index_parts=False) if hasattr(geoms, "explode") else geoms:
+        if g is None or g.is_empty:
+            continue
+        for a in np.arange(0.0, g.length - stretch_m + 1e-6, stretch_m):
+            p0, p1 = g.interpolate(a), g.interpolate(a + stretch_m)
+            z0, z1 = zmean(p0.x, p0.y), zmean(p1.x, p1.y)
+            if np.isfinite(z0) and np.isfinite(z1):
+                drops.append(abs(z1 - z0) / stretch_m)
+    return float(np.median(drops)) if len(drops) >= min_stretches else np.nan
+
+
 def _nan_if_none(v):
     return np.nan if v is None else v
 
@@ -225,11 +252,26 @@ def compute(cfg: dict, khg_id: str, units_k, grid: Grid, cache: Path) -> pd.Data
         df["f_lift"] = np.nan
 
     roads = cfg["vectors"].get("roads")
+    droad = None
     if roads:
         rm = vector_to_grid_mask(roads, grid)
-        df["f_access"] = Z.mean(ndimage.distance_transform_edt(~rm, sampling=grid.res)) if rm.any() else np.nan
+        droad = ndimage.distance_transform_edt(~rm, sampling=grid.res) if rm.any() else None
+        df["f_access"] = Z.mean(droad) if droad is not None else np.nan
     else:
         df["f_access"] = np.nan
+    # access by water: distance to the canals used for transport (primary by default), and to the nearer of a road or such a canal
+    dacc = None
+    if canals:
+        ca = gpd.read_file(canals).to_crs(grid.crs)
+        f_ = p.get("ipg_canal_class_field")
+        if f_ and f_ in ca.columns:
+            ca = ca[ca[f_].astype(str).str.lower().isin([str(c).lower() for c in p.get("access_canal_classes") or []])]
+        am = vector_to_grid_mask(ca, grid) if len(ca) else None
+        if am is not None and am.any():
+            dacc = ndimage.distance_transform_edt(~am, sampling=grid.res)
+    df["f_access_canal"] = Z.mean(dacc) if dacc is not None else np.nan
+    both = [d_ for d_ in (droad, dacc) if d_ is not None]
+    df["f_access_transport"] = Z.mean(np.minimum.reduce(both)) if both else np.nan
 
     # ---------------- canal-block adequacy (metrik IPG) ----------------
     df["u_ipg_gap"] = np.nan
@@ -243,10 +285,14 @@ def compute(cfg: dict, khg_id: str, units_k, grid: Grid, cache: Path) -> pd.Data
             cgi = cgi[cgi[f_].astype(str).str.lower().isin([c.lower() for c in p["ipg_canal_classes"]])]
         if len(cgi):
             z = warp_to_grid(dtm, grid)
-            gy, gx = np.gradient(z, grid.res)
-            slope = np.hypot(gx, gy)
             cm = vector_to_grid_mask(cgi, grid)
-            slope_c = Z.median(np.where(cm, slope, np.nan))
+            slope_c = np.nan
+            if str(p.get("ipg_slope_method", "along_1km")) == "along_1km":
+                slope_c = canal_slope_along(z, grid.transform, cgi.geometry, float(p.get("ipg_slope_stretch_m", 1000.0)))
+            if not np.isfinite(slope_c):   # "pixel", or too few canal stretches: median DTM gradient on canal pixels
+                gy, gx = np.gradient(z, grid.res)
+                slope = np.hypot(gx, gy)
+                slope_c = Z.median(np.where(cm, slope, np.nan))
             inter = gpd.overlay(up[["unit_id", "geometry"]], cgi[["geometry"]].assign(_c=1),
                                 how="intersection", keep_geom_type=False)
             L = df["unit_id"].map(inter.assign(L=inter.geometry.length).groupby("unit_id")["L"].sum()).fillna(0).values

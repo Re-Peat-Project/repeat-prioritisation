@@ -41,6 +41,9 @@ INDICATOR_DEFAULTS = {
     "f_water_dist":     {"group": "f", "weight": 1.0, "direction": -1, "label": "Jarak ke sumber air"},
     "f_lift":           {"group": "f", "weight": 1.0, "direction": -1, "label": "Beda tinggi dari sumber air"},
     "f_access":         {"group": "f", "weight": 0.5, "direction": -1, "label": "Jarak ke jalan"},
+    # reported only (weight 0): access by boat along primary canals, and by the nearer of a road or such a canal
+    "f_access_canal":   {"group": "f", "weight": 0.0, "direction": -1, "label": "Jarak ke kanal primer (transportasi)"},
+    "f_access_transport": {"group": "f", "weight": 0.0, "direction": -1, "label": "Jarak ke jalan atau kanal primer"},
 }
 
 CLASS_ORDER = ["Prioritas 1: pembasahan", "Prioritas 2: pembasahan", "Siaga pemadaman",

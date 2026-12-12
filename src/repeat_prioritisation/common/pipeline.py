@@ -55,9 +55,16 @@ DEFAULTS = {
                "runoff_coefficient": 0.12,
                "interception_by_class": {"10": 0.164, "95": 0.164, "20": 0.08, "90": 0.05, "30": 0.03, "40": 0.03},
                "water_content_natural": 0.8, "water_content_canalised": 0.7,
-               # metrik IPG: block spacing js = dA / canal slope; category B doubles the spacing
+               # metrik IPG: block spacing js = dA / canal slope; category B doubles the spacing. Basis of the 2,000 m cap
+               # (Ritzema, Alterra-ILRI: 1-2 km between structures at dome centres): re-peat/docs/03-prioritisation.md, "Metrik IPG"
                "ipg_dA_m": 0.4, "ipg_category": "A", "ipg_js_min_m": 50, "ipg_js_max_m": 2000,
-               "ipg_canal_class_field": None, "ipg_canal_classes": ["primer", "sekunder", "primary", "secondary"]},
+               # canal slope for the IPG spacing: "along_1km" = median elevation drop over 1 km stretches along the canals
+               # (the pixel gradient of a 30 m DTM on flat peat is mostly noise and gives too many blocks); "pixel" = old method
+               "ipg_slope_method": "along_1km", "ipg_slope_stretch_m": 1000.0,
+               "ipg_canal_class_field": None, "ipg_canal_classes": ["primer", "sekunder", "primary", "secondary"],
+               # access by water: canals boats use for transport (f_access_canal; with roads f_access_transport). Values of
+               # ipg_canal_class_field; without that field every canal counts. Reported only (weight 0 in the scoring)
+               "access_canal_classes": ["Kanal Primer", "primer", "primary"]},
     "indicators": {},                 # override weight / direction / enabled per indicator
     "ahp": {},                        # e.g. {"u": {"indicators": [...], "matrix": [[...]]}}
     "scoring": {"alpha_urgency": 0.6, "normalise_quantiles": [0.05, 0.95], "fixed_thresholds": None,

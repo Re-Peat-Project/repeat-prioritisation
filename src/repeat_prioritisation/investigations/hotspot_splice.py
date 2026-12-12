@@ -25,13 +25,13 @@ def level(conf):
     return pd.cut(pd.to_numeric(conf, errors="coerce"), [-1, LEVEL_EDGES[0] - 1, LEVEL_EDGES[1] - 1, 101], labels=["low", "medium", "high"]).astype(str)
 
 
-def load(data):
+def load(data, firms=None):
     k = pyogrio.read_dataframe(data / "_data_hotspot_Januari_September_2026.gpkg")
     k = pd.DataFrame({"acq_date": pd.to_datetime(k.ACQ_DATE).dt.normalize(), "acq_time": k.ACQ_TIME.astype("Int64"),
                       "satellite": k.SATELLITE, "confidence": k.CONFIDENCE, "frp": k.FRP, "klh_class": k.C_LEVEL,
                       "klh_level": k.C_LEVEL.fillna(k.Kepercayaa).astype("string").str.lower().map(LEVEL_NAMES),
                       "month": k["layer"].str[:2].astype(int), "lon": k.geometry.x, "lat": k.geometry.y})
-    f = pyogrio.read_dataframe(data / "hotspot_modis_nrt_2026.gpkg", layer="hotspots")
+    f = pyogrio.read_dataframe(firms or data / "hotspot_modis_nrt_2026.gpkg", layer="hotspots")
     f = pd.DataFrame({"acq_date": pd.to_datetime(f.acq_date).dt.normalize(), "acq_time": f.acq_time.astype("Int64"),
                       "satellite": f.satellite, "confidence": f.confidence, "frp": f.frp, "lon": f.geometry.x, "lat": f.geometry.y})
     return k, f
@@ -42,10 +42,12 @@ def main(argv=None):
     ap.add_argument("--data", default=os.environ.get("REPEAT_DATA"))
     ap.add_argument("--out", default=str(Path(os.environ.get("REPEAT_WORK", ".")) / "investigations" / "hotspot_splice"))
     ap.add_argument("--write", action="store_true")
+    ap.add_argument("--firms", type=Path, help="read a staged MODIS NRT GeoPackage")
+    ap.add_argument("--output", type=Path, help="write the spliced GeoPackage to this path")
     a = ap.parse_args(argv)
     data, out = Path(a.data), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    k, f = load(data)
+    k, f = load(data, a.firms)
     k_all = k                                  # five of the nine KLH months carry no date, confidence number or FRP: kept
     k = k_all[k_all.acq_date.notna()].copy()   # the comparison uses the dated rows
     last = k.acq_date.max()
@@ -95,8 +97,10 @@ def main(argv=None):
             d[c] = pd.to_numeric(d[c], errors="coerce")        # numeric in the file, empty where KLH has none
         d["acq_date"] = d.acq_date.dt.strftime("%Y-%m-%d")      # empty where the KLH month has no date
         g = gpd.GeoDataFrame(d.drop(columns=["lon", "lat"]), geometry=gpd.points_from_xy(d.lon, d.lat), crs=4326)
-        g.to_file(data / "hotspots_modis_2026.gpkg", layer="hotspots", driver="GPKG")
-        print(f"wrote hotspots_modis_2026.gpkg: {len(k2):,} KLH + {len(n2):,} FIRMS NRT")
+        dst = a.output or data / "hotspots_modis_2026.gpkg"
+        g.to_file(dst, layer="hotspots", driver="GPKG")
+        cutoff = f" through {new.acq_date.max():%Y-%m-%d}" if not new.empty else ""
+        print(f"wrote {dst}: {len(k2):,} KLH + {len(n2):,} FIRMS NRT{cutoff}")
 
 
 if __name__ == "__main__":
